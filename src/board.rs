@@ -436,6 +436,12 @@ impl Board {
     }
 
     pub fn evaluate(&self, cache: &mut EvalTable) -> i32 {
+        let key = self.hash.0;
+        let slot = &mut cache.scores[usize::from(key as u16)];
+        if slot.0 == key && key != 0 {
+            return slot.1;
+        }
+
         let white_king_sq = self.king_square(Colour::White as usize).index();
         let black_king_sq = self.king_square(Colour::Black as usize).index();
 
@@ -457,23 +463,18 @@ impl Board {
         entry.white.update_multi(&addf[0][..adds], &subf[0][..subs]);
         entry.black.update_multi(&addf[1][..adds], &subf[1][..subs]);
 
-        entry.bbs = [
-            self.sides[Colour::White as usize].0,
-            self.sides[Colour::Black as usize].0,
-            self.pieces[Piece::WP.index()].0,
-            self.pieces[Piece::WN.index()].0,
-            self.pieces[Piece::WB.index()].0,
-            self.pieces[Piece::WR.index()].0,
-            self.pieces[Piece::WQ.index()].0,
-            self.pieces[Piece::WK.index()].0,
-        ];
+        let [white, black] = self.sides;
+        let [p, n, b, r, q, k] = self.pieces;
+        entry.bbs = [white, black, p, n, b, r, q, k].map(|bb| bb.0);
 
         let eval = match self.side {
             Colour::White => Network::out(&entry.white, &entry.black),
             Colour::Black => Network::out(&entry.black, &entry.white),
         };
 
-        self.scale(eval)
+        let score = self.scale(eval);
+        *slot = (key, score);
+        score
     }
 
     fn fill_diff(
