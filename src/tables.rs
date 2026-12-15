@@ -1,6 +1,5 @@
 use crate::board::Board;
 use crate::moves::{Move, MoveList};
-use crate::piece::Colour;
 use crate::search::{
     HISTORY_FACTOR, HISTORY_MAX_BONUS, HISTORY_OFFSET, INF, LMR_BASE, LMR_DIV, MATE, MAX_DEPTH,
     MAX_HISTORY,
@@ -133,23 +132,21 @@ const fn taper_bonus<const MAX: i32>(bonus: i16, old: i16) -> i16 {
 }
 
 pub struct HistoryTable {
-    pub score: [[[i16; 64]; 64]; 2], // [side][src][dest]
+    pub score: [[[i16; 128]; 128]; 2], // [side][source + threat bit][destination + threat bit]
 }
 
 impl HistoryTable {
-    /// Updating history values, for the cutoff move a bonus and for the rest of the quiets tried,
-    /// a history maluse, using history gravity formula
-    pub fn update(&mut self, side: Colour, src: usize, dest: usize, bonus: i16, quiets: &[Move]) {
-        let c_bonus = bonus.clamp(-MAX_HISTORY as i16, MAX_HISTORY as i16);
+    pub fn update(&mut self, board: &Board, cutoff: Move, bonus: i16, quiets: &[Move]) {
+        let scores = &mut self.score[board.side as usize];
+        let mut update = |m: Move, bonus| {
+            let from = board.history_index(m.get_source());
+            let to = board.history_index(m.get_dest());
+            scores[from][to] = taper_bonus::<MAX_HISTORY>(bonus, scores[from][to]);
+        };
 
-        // Update the current best move with positive bonus
-        let old_score = &mut self.score[side as usize][src][dest];
-        *old_score = taper_bonus::<MAX_HISTORY>(c_bonus, *old_score);
-
-        // Update all other quiet moves with negative bonus
-        for m in quiets {
-            let old = &mut self.score[side as usize][m.get_source().index()][m.get_dest().index()];
-            *old = taper_bonus::<MAX_HISTORY>(-c_bonus, *old);
+        update(cutoff, bonus);
+        for &m in quiets {
+            update(m, -bonus);
         }
     }
 }
@@ -157,7 +154,7 @@ impl HistoryTable {
 impl Default for HistoryTable {
     fn default() -> Self {
         Self {
-            score: [[[0; 64]; 64]; 2],
+            score: [[[0; 128]; 128]; 2],
         }
     }
 }

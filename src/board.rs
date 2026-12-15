@@ -378,6 +378,10 @@ impl Board {
         }
     }
 
+    pub fn history_index(&self, sq: Square) -> usize {
+        sq.index() + Square::COUNT * self.threats.contains(sq) as usize
+    }
+
     pub fn in_check(&self) -> bool {
         self.checkers != BitBoard::EMPTY
     }
