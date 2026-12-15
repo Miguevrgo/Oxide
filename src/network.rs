@@ -170,6 +170,7 @@ pub struct EvalEntry {
 }
 
 pub struct EvalTable {
+    pub scores: Vec<(u64, i32)>,
     pub table: Box<[[EvalEntry; 2 * NUM_BUCKETS]; 2 * NUM_BUCKETS]>,
 }
 
@@ -182,6 +183,7 @@ impl Default for EvalTable {
             black: bias,
         };
         Self {
+            scores: vec![(0, 0); 1 << 16],
             table: Box::new([[entry; 2 * NUM_BUCKETS]; 2 * NUM_BUCKETS]),
         }
     }

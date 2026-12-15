@@ -436,6 +436,12 @@ impl Board {
     }
 
     pub fn evaluate(&self, cache: &mut EvalTable) -> i32 {
+        let key = self.hash.0;
+        let slot = &mut cache.scores[usize::from(key as u16)];
+        if slot.0 == key && key != 0 {
+            return slot.1;
+        }
+
         let white_king_sq = self.king_square(Colour::White as usize).index();
         let black_king_sq = self.king_square(Colour::Black as usize).index();
 
@@ -473,7 +479,9 @@ impl Board {
             Colour::Black => Network::out(&entry.black, &entry.white),
         };
 
-        self.scale(eval)
+        let score = self.scale(eval);
+        *slot = (key, score);
+        score
     }
 
     fn fill_diff(
