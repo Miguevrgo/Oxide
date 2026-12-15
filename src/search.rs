@@ -330,13 +330,7 @@ fn negamax(board: &Board, mut depth: u8, mut alpha: i32, beta: i32, data: &mut S
             if !m.get_type().is_capture() {
                 data.ply_data[data.ply].killer = m;
 
-                data.history.update(
-                    board.side,
-                    m.get_source().index(),
-                    m.get_dest().index(),
-                    history_bonus,
-                    &quiets_tried,
-                );
+                data.history.update(board, m, history_bonus, &quiets_tried);
             }
             data.cap_history
                 .update(board, m, history_bonus, &caps_tried);
