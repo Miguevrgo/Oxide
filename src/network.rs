@@ -162,7 +162,7 @@ impl Default for Accumulator {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub struct EvalEntry {
     pub bbs: [u64; 8], // Bitboards for pieces and sides
     pub white: Accumulator,
@@ -176,12 +176,7 @@ pub struct EvalTable {
 
 impl Default for EvalTable {
     fn default() -> Self {
-        let bias = NNUE.feature_bias;
-        let entry = EvalEntry {
-            bbs: [0; 8],
-            white: bias,
-            black: bias,
-        };
+        let entry = EvalEntry::default();
         Self {
             scores: vec![(0, 0); 1 << 16],
             table: Box::new([[entry; 2 * NUM_BUCKETS]; 2 * NUM_BUCKETS]),
