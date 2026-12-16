@@ -256,15 +256,18 @@ fn negamax(board: &Board, mut depth: u8, mut alpha: i32, beta: i32, data: &mut S
 
     while let Some((m, ms)) = picker.next() {
         if can_prune && best_score.abs() < MATE {
-            // SEE Pruning
-            if !m.get_type().is_capture() && depth <= 4 {
-                if !board.see(m, SEE_THRESHOLD * depth as i32) {
-                    continue;
-                }
-            } else if m.get_type().is_capture()
-                && depth <= 5
-                && !board.see(m, SEE_CAP_THRESHOLD * depth as i32)
-            {
+            let capture = m.get_type().is_capture();
+            if !capture && quiets_tried.len() >= 3 + usize::from(depth).pow(2) {
+                continue;
+            }
+
+            // SEE pruning
+            let threshold = if capture {
+                SEE_CAP_THRESHOLD
+            } else {
+                SEE_THRESHOLD
+            };
+            if depth <= 4 + u8::from(capture) && !board.see(m, threshold * i32::from(depth)) {
                 continue;
             }
 
