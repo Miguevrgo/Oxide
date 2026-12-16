@@ -122,8 +122,6 @@ fn quiescence(board: &Board, mut alpha: i32, beta: i32, data: &mut SearchData) -
     let mut best_move = Move::NULL;
     let mut bound = Bound::Upper;
 
-    data.ply += 1;
-
     while let Some((m, _)) = picker.next() {
         if !board.is_legal(m) {
             continue;
@@ -157,12 +155,6 @@ fn quiescence(board: &Board, mut alpha: i32, beta: i32, data: &mut SearchData) -
         }
     }
 
-    data.ply -= 1;
-
-    if best_eval > alpha {
-        bound = Bound::Exact;
-    }
-
     data.tt.insert(key, bound, best_move, best_eval, 0, false);
 
     best_eval
@@ -179,7 +171,7 @@ fn negamax(board: &Board, mut depth: u8, mut alpha: i32, beta: i32, data: &mut S
     data.ply_data[data.ply].pv.clear();
 
     if data.ply > 0 && depth < MAX_DEPTH {
-        if board.is_draw() || data.is_repetition(board, key, false) {
+        if board.is_draw() || data.is_repetition(board) {
             return DRAW;
         }
         // Check Extensions
