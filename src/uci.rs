@@ -201,7 +201,7 @@ impl UCIEngine {
         let promo = move_str.get(4..5);
 
         board
-            .generate_pseudo_moves::<true, true>()
+            .generate_pseudo_moves::<true>()
             .into_iter()
             .find(|&m| {
                 if m.get_source() != src || m.get_dest() != dest {

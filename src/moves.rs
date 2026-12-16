@@ -139,7 +139,7 @@ impl MoveKind {
 
 /// Move Generation Logic
 impl Board {
-    pub fn all_slider_moves<const QUIET: bool, const CAP: bool>(
+    pub fn all_slider_moves<const QUIET: bool>(
         &self,
         src: Square,
         occ: u64,
@@ -156,20 +156,14 @@ impl Board {
             }
         }
 
-        if CAP {
-            let mut caps = attacks & self.sides[!self.side as usize];
-            while caps != BitBoard::EMPTY {
-                let dst = caps.pop_lsb();
-                moves.push(Move::new(src, dst, MoveKind::Capture));
-            }
+        let mut caps = attacks & self.sides[!self.side as usize];
+        while caps != BitBoard::EMPTY {
+            let dst = caps.pop_lsb();
+            moves.push(Move::new(src, dst, MoveKind::Capture));
         }
     }
 
-    pub fn all_king_moves<const QUIET: bool, const CAP: bool>(
-        &self,
-        occ: u64,
-        moves: &mut MoveList,
-    ) {
+    pub fn all_king_moves<const QUIET: bool>(&self, occ: u64, moves: &mut MoveList) {
         let king_bb = self.pieces[Piece::WK.index()] & self.sides[self.side as usize];
         let src = king_bb.lsb();
         let attacks = KING_ATTACKS[src.index()];
@@ -188,20 +182,14 @@ impl Board {
             }
         }
 
-        if CAP {
-            let mut caps = attacks & self.sides[!self.side as usize];
-            while caps != BitBoard::EMPTY {
-                let dst = caps.pop_lsb();
-                moves.push(Move::new(src, dst, MoveKind::Capture));
-            }
+        let mut caps = attacks & self.sides[!self.side as usize];
+        while caps != BitBoard::EMPTY {
+            let dst = caps.pop_lsb();
+            moves.push(Move::new(src, dst, MoveKind::Capture));
         }
     }
 
-    pub fn all_knight_moves<const QUIET: bool, const CAP: bool>(
-        &self,
-        occ: BitBoard,
-        moves: &mut MoveList,
-    ) {
+    pub fn all_knight_moves<const QUIET: bool>(&self, occ: BitBoard, moves: &mut MoveList) {
         let mut knight_bb = self.pieces[Piece::WN.index()] & self.sides[self.side as usize];
         while knight_bb != BitBoard::EMPTY {
             let src = knight_bb.pop_lsb();
@@ -215,21 +203,15 @@ impl Board {
                 }
             }
 
-            if CAP {
-                let mut caps = attacks & self.sides[!self.side as usize];
-                while caps != BitBoard::EMPTY {
-                    let dst = caps.pop_lsb();
-                    moves.push(Move::new(src, dst, MoveKind::Capture));
-                }
+            let mut caps = attacks & self.sides[!self.side as usize];
+            while caps != BitBoard::EMPTY {
+                let dst = caps.pop_lsb();
+                moves.push(Move::new(src, dst, MoveKind::Capture));
             }
         }
     }
 
-    pub fn all_pawn_moves<const QUIET: bool, const CAP: bool>(
-        &self,
-        occ: BitBoard,
-        moves: &mut MoveList,
-    ) {
+    pub fn all_pawn_moves<const QUIET: bool>(&self, occ: BitBoard, moves: &mut MoveList) {
         let colour = self.side;
         let start_rank = BitBoard::START_RANKS[colour as usize];
         let promo_rank = BitBoard::START_RANKS[!colour as usize];
@@ -260,47 +242,45 @@ impl Board {
             }
         }
 
-        if CAP {
-            while promo != BitBoard::EMPTY {
-                let src = promo.pop_lsb();
-                let dest = src.shift::<8>(colour);
-                moves.push(Move::new(src, dest, MoveKind::QueenPromotion));
-                moves.push(Move::new(src, dest, MoveKind::RookPromotion));
-                moves.push(Move::new(src, dest, MoveKind::BishopPromotion));
-                moves.push(Move::new(src, dest, MoveKind::KnightPromotion));
+        while promo != BitBoard::EMPTY {
+            let src = promo.pop_lsb();
+            let dest = src.shift::<8>(colour);
+            moves.push(Move::new(src, dest, MoveKind::QueenPromotion));
+            moves.push(Move::new(src, dest, MoveKind::RookPromotion));
+            moves.push(Move::new(src, dest, MoveKind::BishopPromotion));
+            moves.push(Move::new(src, dest, MoveKind::KnightPromotion));
+        }
+
+        let mut attackers = pawns & !promo_rank;
+        let mut promo = pawns & promo_rank;
+
+        while attackers != BitBoard::EMPTY {
+            let src = attackers.pop_lsb();
+            let mut attacks = PAWN_ATTACKS[colour as usize][src.index()] & opps;
+            while attacks != BitBoard::EMPTY {
+                let dest = attacks.pop_lsb();
+                moves.push(Move::new(src, dest, MoveKind::Capture));
             }
+        }
 
-            let mut attackers = pawns & !promo_rank;
-            let mut promo = pawns & promo_rank;
-
-            while attackers != BitBoard::EMPTY {
-                let src = attackers.pop_lsb();
-                let mut attacks = PAWN_ATTACKS[colour as usize][src.index()] & opps;
-                while attacks != BitBoard::EMPTY {
-                    let dest = attacks.pop_lsb();
-                    moves.push(Move::new(src, dest, MoveKind::Capture));
-                }
+        while promo != BitBoard::EMPTY {
+            let src = promo.pop_lsb();
+            let mut attacks = PAWN_ATTACKS[colour as usize][src.index()] & opps;
+            while attacks != BitBoard::EMPTY {
+                let dest = attacks.pop_lsb();
+                moves.push(Move::new(src, dest, MoveKind::QueenCapPromo));
+                moves.push(Move::new(src, dest, MoveKind::RookCapPromo));
+                moves.push(Move::new(src, dest, MoveKind::BishopCapPromo));
+                moves.push(Move::new(src, dest, MoveKind::KnightCapPromo));
             }
+        }
 
-            while promo != BitBoard::EMPTY {
-                let src = promo.pop_lsb();
-                let mut attacks = PAWN_ATTACKS[colour as usize][src.index()] & opps;
-                while attacks != BitBoard::EMPTY {
-                    let dest = attacks.pop_lsb();
-                    moves.push(Move::new(src, dest, MoveKind::QueenCapPromo));
-                    moves.push(Move::new(src, dest, MoveKind::RookCapPromo));
-                    moves.push(Move::new(src, dest, MoveKind::BishopCapPromo));
-                    moves.push(Move::new(src, dest, MoveKind::KnightCapPromo));
-                }
-            }
-
-            if let Some(dest) = self.en_passant {
-                let forward = colour.forward();
-                for delta in [(-1, -forward), (1, -forward)] {
-                    if let Some(src) = dest.jump_check(delta.0, delta.1) {
-                        if pawns.get_bit(src) {
-                            moves.push(Move::new(src, dest, MoveKind::EnPassant));
-                        }
+        if let Some(dest) = self.en_passant {
+            let forward = colour.forward();
+            for delta in [(-1, -forward), (1, -forward)] {
+                if let Some(src) = dest.jump_check(delta.0, delta.1) {
+                    if pawns.contains(src) {
+                        moves.push(Move::new(src, dest, MoveKind::EnPassant));
                     }
                 }
             }
@@ -355,7 +335,7 @@ pub struct MovePicker {
 impl MovePicker {
     pub fn new<const QUIET: bool>(board: &Board) -> Self {
         Self {
-            moves: board.generate_pseudo_moves::<QUIET, true>(),
+            moves: board.generate_pseudo_moves::<QUIET>(),
             scores: [0; MoveList::SIZE],
         }
     }
