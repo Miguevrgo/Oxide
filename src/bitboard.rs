@@ -82,19 +82,6 @@ impl BitBoard {
     // Black squares
     pub const BLACK_SQUARES: Self = Self(0xAA55AA55AA55AA55);
 
-    /// Checks if a specific square contains a piece.
-    ///
-    /// # Arguments
-    ///
-    /// * `square` - The square to check.
-    ///
-    /// # Returns
-    ///
-    /// `true` if the square is occupied, `false` otherwise.
-    pub fn get_bit(self, square: Square) -> bool {
-        self.0 & (1u64 << square.index()) != 0
-    }
-
     /// Clears the bit at the given square, indicating the piece is removed.
     ///
     /// # Arguments
