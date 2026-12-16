@@ -291,8 +291,8 @@ fn negamax(board: &Board, mut depth: u8, mut alpha: i32, beta: i32, data: &mut S
             reduction = data.lmr_table.base[depth as usize][move_idx];
             reduction -= i16::from(pv_node);
             reduction -= i16::from(new_board.in_check());
-            if ms <= MAX_HISTORY {
-                reduction -= (ms / MAX_HISTORY) as i16;
+            if !m.get_type().is_capture() {
+                reduction -= (ms / 4096) as i16;
             }
             reduction = reduction.clamp(0, depth as i16 - 1);
         }
