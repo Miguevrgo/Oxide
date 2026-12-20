@@ -109,7 +109,7 @@ fn quiescence(board: &Board, mut alpha: i32, beta: i32, data: &mut SearchData) -
         }
     }
 
-    let mut best_eval = board.evaluate(&mut data.cache);
+    let mut best_eval = data.corrected_eval(board);
     if best_eval >= beta {
         return best_eval;
     }
@@ -197,9 +197,13 @@ fn negamax(board: &Board, mut depth: u8, mut alpha: i32, beta: i32, data: &mut S
     }
 
     let can_prune = !pv_node && !in_check;
+    let static_eval = if in_check {
+        0
+    } else {
+        data.corrected_eval(board)
+    };
     if can_prune {
         // Reverse Futility pruning
-        let static_eval = board.evaluate(&mut data.cache);
         data.ply_data[data.ply].eval = static_eval;
         let improving = data.ply >= 2 && static_eval > data.ply_data[data.ply - 2].eval;
         let rfp_margin = RFP_MARGIN * depth as i32 - RFP_IMPROVING * improving as i32;
@@ -357,6 +361,16 @@ fn negamax(board: &Board, mut depth: u8, mut alpha: i32, beta: i32, data: &mut S
     } else {
         Bound::Exact
     };
+
+    if !in_check
+        && !best_move.get_type().is_capture()
+        && !best_move.get_type().is_promotion()
+        && best_score.abs() < MATE - i32::from(MAX_DEPTH)
+        && (bound != Bound::Lower || best_score > static_eval)
+        && (bound != Bound::Upper || best_score < static_eval)
+    {
+        data.update_correction(board, depth, best_score - static_eval);
+    }
 
     data.tt
         .insert(key, bound, best_move, best_score, depth, pv_node);

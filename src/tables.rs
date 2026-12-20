@@ -238,6 +238,7 @@ pub struct SearchData {
     pub ply_data: [PlyData; MAX_PLY],
     pub tt: TranspositionTable,
     pub cache: EvalTable,
+    correction: [[i16; 16384]; 2],
     pub history: HistoryTable,
     pub cap_history: CaptureHistoryTable,
     pub lmr_table: LmrTable,
@@ -261,10 +262,25 @@ impl SearchData {
             ply_data: [(); MAX_PLY].map(|_| PlyData::default()),
             tt: TranspositionTable::with_size_mb(32),
             cache: EvalTable::default(),
+            correction: [[0; 16384]; 2],
             history: HistoryTable::default(),
             cap_history: CaptureHistoryTable::default(),
             lmr_table: LmrTable::new(),
         }
+    }
+
+    fn correction(&mut self, board: &Board) -> &mut i16 {
+        &mut self.correction[board.side as usize][board.pawn_hash.0 as usize & 16383]
+    }
+
+    pub fn corrected_eval(&mut self, board: &Board) -> i32 {
+        board.evaluate(&mut self.cache) + i32::from(*self.correction(board)) / 128
+    }
+
+    pub fn update_correction(&mut self, board: &Board, depth: u8, error: i32) {
+        let entry = self.correction(board);
+        let bonus = (error * i32::from(depth) / 2).clamp(-2048, 2048);
+        *entry = taper_bonus::<16384>(bonus as i16, *entry);
     }
 
     pub fn start_search(&mut self) {

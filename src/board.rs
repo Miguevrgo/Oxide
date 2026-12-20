@@ -26,6 +26,7 @@ pub struct Board {
     pub en_passant: Option<Square>,
     pub halfmoves: u8,
     pub hash: ZHash,
+    pub pawn_hash: ZHash,
     pub checkers: BitBoard,
     pub threats: BitBoard,
     pub pinned: BitBoard,
@@ -42,6 +43,7 @@ impl Board {
             halfmoves: 0,
             side: Colour::White,
             hash: ZHash::NULL,
+            pawn_hash: ZHash::NULL,
             checkers: BitBoard::EMPTY,
             threats: BitBoard::EMPTY,
             pinned: BitBoard::EMPTY,
@@ -67,24 +69,25 @@ impl Board {
         }
     }
 
-    fn set_piece(&mut self, piece: Piece, square: Square) {
+    fn toggle_piece(&mut self, piece: Piece, square: Square) {
         let colour = piece.colour() as usize;
         let bit = 1u64 << square.index();
         self.sides[colour] ^= bit;
         self.pieces[piece.index()] ^= bit;
-        self.piece_map[square.index()] = piece;
         self.hash.hash_piece(piece, square);
+        if piece.is_pawn() {
+            self.pawn_hash.hash_piece(piece, square);
+        }
+    }
+
+    fn set_piece(&mut self, piece: Piece, square: Square) {
+        self.toggle_piece(piece, square);
+        self.piece_map[square.index()] = piece;
     }
 
     fn remove_piece(&mut self, square: Square) {
-        let piece = self.piece_at(square);
-        let colour = piece.colour() as usize;
-        let bit = 1u64 << square.index();
-
-        self.sides[colour] ^= bit;
-        self.pieces[piece.index()] ^= bit;
+        self.toggle_piece(self.piece_at(square), square);
         self.piece_map[square.index()] = Piece::Empty;
-        self.hash.hash_piece(piece, square);
     }
 
     pub fn make_move(&mut self, m: Move) {
