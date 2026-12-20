@@ -382,7 +382,12 @@ impl MovePicker {
 
             self.scores[i] = data.history.score[board.side as usize]
                 [board.history_index(m.get_source())][board.history_index(m.get_dest())]
-                as i32
+                as i32;
+            if let Some(prev) = data.ply_data[data.ply].previous {
+                self.scores[i] += data.history.continuation[prev]
+                    [board.piece_at(m.get_source()).index()][m.get_dest().index()]
+                    as i32;
+            }
         }
     }
 

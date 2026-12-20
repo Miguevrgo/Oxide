@@ -196,6 +196,7 @@ fn negamax(board: &Board, mut depth: u8, mut alpha: i32, beta: i32, data: &mut S
         }
     }
 
+    let previous = data.ply_data[data.ply].previous;
     let can_prune = !pv_node && !in_check;
     let static_eval = if in_check {
         0
@@ -226,7 +227,9 @@ fn negamax(board: &Board, mut depth: u8, mut alpha: i32, beta: i32, data: &mut S
             let mut null_board = *board;
             null_board.make_null_move();
             let r = (NMP_BASE_REDUCTION + depth / NMP_DIVISOR).min(depth);
+            data.ply_data[data.ply].previous = None;
             let null_score = -negamax(&null_board, depth - r, -beta, -beta + 1, data);
+            data.ply_data[data.ply].previous = previous;
             if null_score >= beta {
                 return null_score;
             }
@@ -280,6 +283,9 @@ fn negamax(board: &Board, mut depth: u8, mut alpha: i32, beta: i32, data: &mut S
         let mut new_board = *board;
         new_board.make_move(m);
 
+        let dest = m.get_dest();
+        data.ply_data[data.ply].previous =
+            Some(new_board.piece_at(dest) as usize * 64 + dest.index());
         move_idx += 1;
         data.nodes += 1;
 
@@ -329,7 +335,8 @@ fn negamax(board: &Board, mut depth: u8, mut alpha: i32, beta: i32, data: &mut S
             if !m.get_type().is_capture() {
                 data.ply_data[data.ply].killer = m;
 
-                data.history.update(board, m, history_bonus, &quiets_tried);
+                data.history
+                    .update(board, previous, m, history_bonus, &quiets_tried);
             }
             data.cap_history
                 .update(board, m, history_bonus, &caps_tried);

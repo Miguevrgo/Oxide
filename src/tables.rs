@@ -132,16 +132,29 @@ const fn taper_bonus<const MAX: i32>(bonus: i16, old: i16) -> i16 {
 }
 
 pub struct HistoryTable {
+    pub continuation: Box<[[[i16; 64]; 6]]>, // [previous piece and square][piece type][destination]
     pub score: [[[i16; 128]; 128]; 2], // [side][source + threat bit][destination + threat bit]
 }
 
 impl HistoryTable {
-    pub fn update(&mut self, board: &Board, cutoff: Move, bonus: i16, quiets: &[Move]) {
+    pub fn update(
+        &mut self,
+        board: &Board,
+        previous: Option<usize>,
+        cutoff: Move,
+        bonus: i16,
+        quiets: &[Move],
+    ) {
         let scores = &mut self.score[board.side as usize];
         let mut update = |m: Move, bonus| {
             let from = board.history_index(m.get_source());
             let to = board.history_index(m.get_dest());
             scores[from][to] = taper_bonus::<MAX_HISTORY>(bonus, scores[from][to]);
+            if let Some(prev) = previous {
+                let entry = &mut self.continuation[prev][board.piece_at(m.get_source()).index()]
+                    [m.get_dest().index()];
+                *entry = taper_bonus::<MAX_HISTORY>(bonus, *entry);
+            }
         };
 
         update(cutoff, bonus);
@@ -155,6 +168,7 @@ impl Default for HistoryTable {
     fn default() -> Self {
         Self {
             score: [[[0; 128]; 128]; 2],
+            continuation: vec![[[0; 64]; 6]; 12 * 64].into_boxed_slice(),
         }
     }
 }
@@ -215,6 +229,7 @@ const MAX_PLY: usize = 128;
 #[derive(Clone, Copy, Default)]
 pub struct PlyData {
     pub killer: Move,
+    pub previous: Option<usize>,
     pub eval: i32,
     pub pv: MoveList,
 }
