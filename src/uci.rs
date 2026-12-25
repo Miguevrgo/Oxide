@@ -46,61 +46,37 @@ impl UCIEngine {
 
     fn process_command(&mut self, command: &str) {
         let parts: Vec<&str> = command.split_whitespace().collect();
-        if parts.is_empty() {
-            return;
-        }
-
-        match parts[0] {
-            "uci" => {
+        match parts.as_slice() {
+            ["uci", ..] => {
                 println!("id name {NAME} {VERSION}");
                 println!("id author {AUTHOR}");
                 println!("option name Hash type spin default 32 min 1 max 4096");
                 println!("option name Threads type spin default 1 min 1 max 1");
                 println!("uciok");
             }
-            "ucinewgame" => {
+            ["ucinewgame", ..] => {
                 self.board = Board::default();
                 self.data.clear();
                 self.data.tt.clear();
             }
-            "isready" => {
-                println!("readyok");
-            }
-            "position" => {
-                self.parse_position(&parts[1..]);
-            }
-            "perft" => self.run_perft(&parts[1..]),
-            "go" => {
-                self.go(&parts[1..]);
-            }
-            "setoption" => {
-                if parts.len() >= 5 && parts[1] == "name" {
-                    match parts[2] {
-                        "Hash" if parts[3] == "value" => {
-                            if let Ok(mb) = parts[4].parse() {
-                                if mb > 0 {
-                                    self.data.resize_tt(mb);
-                                }
-                            }
-                        }
-                        "Threads" if parts[3] == "value" => {
-                            if let Ok(n) = parts[4].parse::<u8>() {
-                                if n != 1 {
-                                    println!("Only one thread supported!")
-                                }
-                            }
-                        }
-                        _ => {}
-                    }
+            ["isready", ..] => println!("readyok"),
+            ["position", args @ ..] => self.parse_position(args),
+            ["perft", args @ ..] => self.run_perft(args),
+            ["go", args @ ..] => self.go(args),
+            ["setoption", "name", "Hash", "value", mb, ..] => {
+                if let Ok(mb @ 1..) = mb.parse() {
+                    self.data.resize_tt(mb);
                 }
             }
-            "eval" => {
+            ["setoption", "name", "Threads", "value", n, ..] if *n != "1" => {
+                println!("Only one thread supported!")
+            }
+            ["setoption", ..] | [] => {}
+            ["eval", ..] => {
                 println!("eval: {}cp", self.board.evaluate(&mut EvalTable::default()));
             }
-            "bench" => self.bench(),
-            "quit" => {
-                std::process::exit(0);
-            }
+            ["bench", ..] => self.bench(),
+            ["quit", ..] => std::process::exit(0),
             _ => println!("Unexpected command"),
         }
     }
@@ -135,38 +111,17 @@ impl UCIEngine {
 
     fn go(&mut self, args: &[&str]) {
         self.data.tt.inc_age();
-        let mut depth: u8 = 64;
-        let mut wtime: Option<usize> = None;
-        let mut btime: Option<usize> = None;
-        let mut winc: Option<usize> = None;
-        let mut binc: Option<usize> = None;
-        let mut moves_left: Option<f64> = None;
-        let mut movetime: Option<u128> = None;
-
-        let mut i = 0;
-        while i + 1 < args.len() {
-            let value = args[i];
-            i += 1;
-            match value {
-                "depth" => depth = args[i].parse().unwrap_or(MAX_DEPTH).clamp(1, 64),
-                "wtime" => wtime = args[i].parse().ok(),
-                "btime" => btime = args[i].parse().ok(),
-                "winc" => winc = args[i].parse().ok(),
-                "binc" => binc = args[i].parse().ok(),
-                "movestogo" => moves_left = args[i].parse().ok(),
-                "movetime" => movetime = args[i].parse().ok(),
-                _ => i -= 1,
-            }
-            i += 1;
-        }
-
-        let time_left = match self.board.side {
-            Colour::White => wtime,
-            Colour::Black => btime,
+        let value = |name: &str| {
+            let idx = args.iter().position(|&arg| arg == name)?;
+            args.get(idx + 1)?.parse::<u64>().ok()
         };
-        let time_incr = match self.board.side {
-            Colour::White => winc,
-            Colour::Black => binc,
+
+        let depth = value("depth").map_or(MAX_DEPTH, |d| d.clamp(1, 64) as u8);
+        let moves_left = value("movestogo").map(|n| n as f64);
+        let movetime = value("movetime").map(u128::from);
+        let (time_left, time_incr) = match self.board.side {
+            Colour::White => (value("wtime"), value("winc")),
+            Colour::Black => (value("btime"), value("binc")),
         };
 
         let max_alloc = if let Some(t) = time_left {
@@ -202,7 +157,9 @@ impl UCIEngine {
 
         board
             .generate_pseudo_moves::<true>()
-            .into_iter()
+            .as_slice()
+            .iter()
+            .copied()
             .find(|&m| {
                 if m.get_source() != src || m.get_dest() != dest {
                     return false;

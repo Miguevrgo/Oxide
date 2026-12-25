@@ -9,7 +9,7 @@ impl Board {
 
         let mut total = 0;
         let moves = self.generate_pseudo_moves::<true>();
-        for m in &moves {
+        for &m in moves.as_slice() {
             if !self.is_legal(m) {
                 continue;
             }
@@ -109,11 +109,13 @@ mod tests {
         println!("{B}{R}Failed: {}/{total_tests}{X}", failures.len());
         println!("Average Speed: {B}{avg_mnps:.2} Mnps{X}");
 
-        if !failures.is_empty() {
-            println!("\n{R}{B}Failed Tests:{X}");
-            for (desc, expected, got, diff) in &failures {
-                println!("- {desc} expected={expected}, got={got}, diff={diff}");
-            }
+        for (desc, expected, got, diff) in &failures {
+            println!("- {desc} expected={expected}, got={got}, diff={diff}");
         }
+        assert!(
+            failures.is_empty(),
+            "{} perft positions failed",
+            failures.len()
+        );
     }
 }

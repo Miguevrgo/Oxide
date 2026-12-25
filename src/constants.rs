@@ -1,4 +1,5 @@
 use crate::bitboard::BitBoard;
+use crate::castle::CastlingRights;
 
 use super::square::Square;
 
@@ -114,9 +115,36 @@ pub fn queen_attacks(occ: u64, sq: usize) -> BitBoard {
     rook_attacks(occ, sq) | bishop_attacks(occ, sq)
 }
 
-pub const CASTLE: [[Square; 2]; 2] = [
-    [Square::new(2), Square::new(6)],   // c1 g1
-    [Square::new(58), Square::new(62)], // c8 f8
+/// King destination, squares that must be empty, squares that must be safe and castling right
+pub const CASTLES: [[(Square, BitBoard, BitBoard, u8); 2]; 2] = [
+    [
+        (
+            Square::from("c1"),
+            BitBoard(0x0E),
+            BitBoard(0x0C),
+            CastlingRights::WQ,
+        ),
+        (
+            Square::from("g1"),
+            BitBoard(0x60),
+            BitBoard(0x60),
+            CastlingRights::WK,
+        ),
+    ],
+    [
+        (
+            Square::from("c8"),
+            BitBoard(0x0E << 56),
+            BitBoard(0x0C << 56),
+            CastlingRights::BQ,
+        ),
+        (
+            Square::from("g8"),
+            BitBoard(0x60 << 56),
+            BitBoard(0x60 << 56),
+            CastlingRights::BK,
+        ),
+    ],
 ];
 
 pub const FILE_A: u64 = 0x0101010101010101;

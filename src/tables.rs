@@ -132,10 +132,15 @@ const fn taper_bonus<const MAX: i32>(bonus: i16, old: i16) -> i16 {
 }
 
 pub struct HistoryTable {
-    pub score: [[[i16; 128]; 128]; 2], // [side][source + threat bit][destination + threat bit]
+    score: [[[i16; 128]; 128]; 2], // [side][source + threat bit][destination + threat bit]
 }
 
 impl HistoryTable {
+    pub fn get(&self, board: &Board, m: Move) -> i32 {
+        let from = board.history_index(m.get_source());
+        i32::from(self.score[board.side as usize][from][board.history_index(m.get_dest())])
+    }
+
     pub fn update(&mut self, board: &Board, cutoff: Move, bonus: i16, quiets: &[Move]) {
         let scores = &mut self.score[board.side as usize];
         let mut update = |m: Move, bonus| {
@@ -160,25 +165,28 @@ impl Default for HistoryTable {
 }
 
 pub struct CaptureHistoryTable {
-    pub score: [[[i16; 5]; 64]; 12], // [capturing_piece][dest][captured]
+    score: [[[i16; 5]; 64]; 12], // [capturing_piece][dest][captured]
 }
 
 impl CaptureHistoryTable {
-    pub fn update(&mut self, board: &Board, m: Move, bonus: i16, captures: &[Move]) {
-        let c_bonus = bonus.clamp(-MAX_CAP_HISTORY as i16, MAX_CAP_HISTORY as i16);
+    pub fn get(&self, board: &Board, m: Move) -> i32 {
+        let piece = board.piece_at(m.get_source()) as usize;
+        i32::from(self.score[piece][m.get_dest().index()][board.capture_piece(m).index()])
+    }
 
-        // Update the best move with a positive bonus
-        if m.get_type().is_capture() {
-            let old_score = &mut self.score[board.piece_at(m.get_source()) as usize]
-                [m.get_dest().index()][board.capture_piece(m).index()];
-            *old_score = taper_bonus::<MAX_CAP_HISTORY>(c_bonus, *old_score);
+    pub fn update(&mut self, board: &Board, cutoff: Move, bonus: i16, captures: &[Move]) {
+        let mut update = |m: Move, bonus| {
+            let piece = board.piece_at(m.get_source()) as usize;
+            let entry =
+                &mut self.score[piece][m.get_dest().index()][board.capture_piece(m).index()];
+            *entry = taper_bonus::<MAX_CAP_HISTORY>(bonus, *entry);
+        };
+
+        if cutoff.get_type().is_capture() {
+            update(cutoff, bonus);
         }
-
-        // Update all other capture moves with negative bonus
-        for mov in captures {
-            let old = &mut self.score[board.piece_at(mov.get_source()) as usize]
-                [mov.get_dest().index()][board.capture_piece(*mov).index()];
-            *old = taper_bonus::<MAX_CAP_HISTORY>(-c_bonus, *old);
+        for &m in captures {
+            update(m, -bonus);
         }
     }
 }
