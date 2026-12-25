@@ -4,7 +4,9 @@ use crate::network::{EvalTable, Network};
 use crate::{
     bitboard::BitBoard,
     castle::CastlingRights,
-    constants::{bishop_attacks, rook_attacks, KING_ATTACKS, KNIGHT_ATTACKS, PIECE_VALUES},
+    constants::{
+        bishop_attacks, rook_attacks, CASTLES, KING_ATTACKS, KNIGHT_ATTACKS, PIECE_VALUES,
+    },
     moves::{Move, MoveKind},
     piece::{Colour, Piece},
     square::Square,
@@ -67,24 +69,32 @@ impl Board {
         }
     }
 
-    fn set_piece(&mut self, piece: Piece, square: Square) {
-        let colour = piece.colour() as usize;
-        let bit = 1u64 << square.index();
-        self.sides[colour] ^= bit;
-        self.pieces[piece.index()] ^= bit;
-        self.piece_map[square.index()] = piece;
+    pub fn occupied(&self) -> BitBoard {
+        self.sides[0] | self.sides[1]
+    }
+
+    fn diagonals(&self) -> BitBoard {
+        self.pieces[Piece::WB.index()] | self.pieces[Piece::WQ.index()]
+    }
+
+    fn orthogonals(&self) -> BitBoard {
+        self.pieces[Piece::WR.index()] | self.pieces[Piece::WQ.index()]
+    }
+
+    fn toggle_piece(&mut self, piece: Piece, square: Square) {
+        self.sides[piece.colour() as usize] ^= square.to_board();
+        self.pieces[piece.index()] ^= square.to_board();
         self.hash.hash_piece(piece, square);
     }
 
-    fn remove_piece(&mut self, square: Square) {
-        let piece = self.piece_at(square);
-        let colour = piece.colour() as usize;
-        let bit = 1u64 << square.index();
+    fn set_piece(&mut self, piece: Piece, square: Square) {
+        self.toggle_piece(piece, square);
+        self.piece_map[square.index()] = piece;
+    }
 
-        self.sides[colour] ^= bit;
-        self.pieces[piece.index()] ^= bit;
+    fn remove_piece(&mut self, square: Square) {
+        self.toggle_piece(self.piece_at(square), square);
         self.piece_map[square.index()] = Piece::Empty;
-        self.hash.hash_piece(piece, square);
     }
 
     pub fn make_move(&mut self, m: Move) {
@@ -167,45 +177,30 @@ impl Board {
     /// opposite board colour
     fn calculate_threats(&mut self) {
         let attacker = !self.side as usize;
-        self.threats = BitBoard::EMPTY;
-        let occ = (self.sides[0] | self.sides[1]) ^ self.king_square(self.side as usize).to_board();
+        let occ = self.occupied() ^ self.king_square(self.side as usize).to_board();
+        let pieces = self.pieces.map(|bb| bb & self.sides[attacker]);
 
         // Pawn attacks
-        let pawns = self.pieces[Piece::WP.index()] & self.sides[attacker];
-        if attacker == 0 {
-            self.threats.0 |= (pawns.0 & !FILE_A) << 7;
-            self.threats.0 |= (pawns.0 & !FILE_H) << 9;
+        let pawns = pieces[Piece::WP.index()].0;
+        self.threats.0 = if attacker == 0 {
+            (pawns & !FILE_A) << 7 | (pawns & !FILE_H) << 9
         } else {
-            self.threats.0 |= (pawns.0 & !FILE_H) >> 7;
-            self.threats.0 |= (pawns.0 & !FILE_A) >> 9;
-        }
+            (pawns & !FILE_H) >> 7 | (pawns & !FILE_A) >> 9
+        };
 
-        // Rooks and queens (Orthogonal)
-        let mut rooks = (self.pieces[Piece::WR.index()] | self.pieces[Piece::WQ.index()])
-            & self.sides[attacker];
-        while rooks != BitBoard::EMPTY {
-            let sq = rooks.pop_lsb();
+        for sq in self.orthogonals() & self.sides[attacker] {
             self.threats |= rook_attacks(occ.0, sq.index());
         }
 
-        // Bishops and queens (diagonals)
-        let mut bishops = (self.pieces[Piece::WB.index()] | self.pieces[Piece::WQ.index()])
-            & self.sides[attacker];
-        while bishops != BitBoard::EMPTY {
-            let sq = bishops.pop_lsb();
+        for sq in self.diagonals() & self.sides[attacker] {
             self.threats |= bishop_attacks(occ.0, sq.index());
         }
 
-        // Knight attacks (jumpers)
-        let mut knights = self.pieces[Piece::WN.index()] & self.sides[attacker];
-        while knights != BitBoard::EMPTY {
-            let sq = knights.pop_lsb();
+        for sq in pieces[Piece::WN.index()] {
             self.threats |= KNIGHT_ATTACKS[sq.index()];
         }
 
-        // King attacks
-        let king_sq = self.king_square(attacker).index();
-        self.threats |= KING_ATTACKS[king_sq];
+        self.threats |= KING_ATTACKS[self.king_square(attacker).index()];
     }
 
     /// Updates the pinned and checkers bitboards to include all of current board
@@ -213,119 +208,64 @@ impl Board {
     /// a check
     fn pinned_and_checkers(&mut self) {
         self.pinned = BitBoard::EMPTY;
-        let attacker = !self.side as usize;
+        let opps = self.sides[!self.side as usize];
         let king_sq = self.king_square(self.side as usize);
-        let occ = self.sides[0] | self.sides[1];
+        let king = king_sq.index();
 
-        self.checkers = (KNIGHT_ATTACKS[king_sq.index()]
-            & self.pieces[Piece::WN.index()]
-            & self.sides[attacker])
-            | (PAWN_ATTACKS[self.side as usize][king_sq.index()]
-                & self.pieces[Piece::WP.index()]
-                & self.sides[attacker]);
+        self.checkers = opps
+            & (KNIGHT_ATTACKS[king] & self.pieces[Piece::WN.index()]
+                | PAWN_ATTACKS[self.side as usize][king] & self.pieces[Piece::WP.index()]);
 
-        let mut sliders_attacks = ((self.pieces[Piece::WB.index()]
-            | self.pieces[Piece::WQ.index()])
-            & self.sides[attacker]
-            & bishop_attacks(BitBoard::EMPTY.0, king_sq.index()))
-            | ((self.pieces[Piece::WR.index()] | self.pieces[Piece::WQ.index()])
-                & self.sides[attacker]
-                & rook_attacks(BitBoard::EMPTY.0, king_sq.index()));
+        let sliders = opps
+            & (bishop_attacks(0, king) & self.diagonals()
+                | rook_attacks(0, king) & self.orthogonals());
 
-        while sliders_attacks != BitBoard::EMPTY {
-            let sq = sliders_attacks.pop_lsb();
-            let blockers = between(sq, king_sq) & occ;
-            if blockers == BitBoard::EMPTY {
-                self.checkers |= sq.to_board();
-            } else if blockers.count_bits() == 1 {
-                self.pinned |= blockers & self.sides[self.side as usize];
+        for sq in sliders {
+            let blockers = between(sq, king_sq) & self.occupied();
+            match blockers.count_bits() {
+                0 => self.checkers |= sq.to_board(),
+                1 => self.pinned |= blockers & self.sides[self.side as usize],
+                _ => {}
             }
         }
     }
 
-    /// Checks if the given castle is legal by checking castling_rights, checks, that there
-    /// are no pieces in between and passing squares are not threatened.
-    pub fn is_castle_legal(&self, dest: Square) -> bool {
-        let (rook_sq, king_pass, inter_squares, right_bit) = match (self.side, dest) {
-            (Colour::White, d) if d == Square::from("g1") => (
-                Square::from("h1"),
-                Square::from("f1"),
-                BitBoard::WHITE_KING_CASTLE,
-                CastlingRights::WK,
-            ),
-            (Colour::White, d) if d == Square::from("c1") => (
-                Square::from("a1"),
-                Square::from("d1"),
-                BitBoard::WHITE_QUEEN_CASTLE,
-                CastlingRights::WQ,
-            ),
-            (Colour::Black, d) if d == Square::from("g8") => (
-                Square::from("h8"),
-                Square::from("f8"),
-                BitBoard::BLACK_KING_CASTLE,
-                CastlingRights::BK,
-            ),
-            (Colour::Black, d) if d == Square::from("c8") => (
-                Square::from("a8"),
-                Square::from("d8"),
-                BitBoard::BLACK_QUEEN_CASTLE,
-                CastlingRights::BQ,
-            ),
-            _ => return false,
-        };
-
-        let occ = self.sides[Colour::White as usize] | self.sides[Colour::Black as usize];
-        let rights_ok = self.castling_rights.0 & right_bit != 0;
-        let path_clear = inter_squares & occ == BitBoard::EMPTY;
-        if !(path_clear && rights_ok) {
-            return false;
-        }
-        let safe = self.checkers == BitBoard::EMPTY
-            && (king_pass.to_board() | dest.to_board()) & self.threats == BitBoard::EMPTY;
-        safe && self.pieces[Piece::WR.index()].0
-            & self.sides[self.side as usize].0
-            & (1 << rook_sq.index())
-            != 0
-    }
-
     pub fn generate_pseudo_moves<const QUIET: bool>(&self) -> MoveList {
         let mut moves = MoveList::default();
-        let side_idx = self.side as usize;
-        let occ = self.sides[Colour::White as usize] | self.sides[Colour::Black as usize];
+        let occ = self.occupied();
+        let king = self.king_square(self.side as usize);
+        let us = self.sides[self.side as usize];
 
-        // King moves
-        self.all_king_moves::<QUIET>(occ.0, &mut moves);
+        self.push_moves::<QUIET>(king, KING_ATTACKS[king.index()], &mut moves);
+        if QUIET && !self.in_check() {
+            for (dest, path, safe, right) in CASTLES[self.side as usize] {
+                if self.castling_rights.0 & right != 0
+                    && path & occ | safe & self.threats == BitBoard::EMPTY
+                {
+                    moves.push(Move::new(king, dest, MoveKind::Castle));
+                }
+            }
+        }
 
         // If there is more than 1 checker, the only possible move comes from the king
         if self.checkers.count_bits() > 1 {
             return moves;
         }
 
-        // Pawn moves
-        self.all_pawn_moves::<QUIET>(occ, &mut moves);
+        self.push_pawn_moves::<QUIET>(&mut moves);
 
-        // Knights
-        self.all_knight_moves::<QUIET>(occ, &mut moves);
-
-        // Bishop moves
-        let mut bishop_bb = self.pieces[Piece::WB.index()] & self.sides[side_idx];
-        while bishop_bb != BitBoard::EMPTY {
-            let src = bishop_bb.pop_lsb();
-            self.all_slider_moves::<QUIET>(src, occ.0, bishop_attacks, &mut moves);
+        let [_, knights, bishops, rooks, queens, _] = self.pieces.map(|bb| bb & us);
+        for sq in knights {
+            self.push_moves::<QUIET>(sq, KNIGHT_ATTACKS[sq.index()], &mut moves);
         }
-
-        // Rook moves
-        let mut rook_bb = self.pieces[Piece::WR.index()] & self.sides[side_idx];
-        while rook_bb != BitBoard::EMPTY {
-            let src = rook_bb.pop_lsb();
-            self.all_slider_moves::<QUIET>(src, occ.0, rook_attacks, &mut moves);
+        for sq in bishops {
+            self.push_moves::<QUIET>(sq, bishop_attacks(occ.0, sq.index()), &mut moves);
         }
-
-        // Queen moves
-        let mut queen_bb = self.pieces[Piece::WQ.index()] & self.sides[side_idx];
-        while queen_bb != BitBoard::EMPTY {
-            let src = queen_bb.pop_lsb();
-            self.all_slider_moves::<QUIET>(src, occ.0, queen_attacks, &mut moves);
+        for sq in rooks {
+            self.push_moves::<QUIET>(sq, rook_attacks(occ.0, sq.index()), &mut moves);
+        }
+        for sq in queens {
+            self.push_moves::<QUIET>(sq, queen_attacks(occ.0, sq.index()), &mut moves);
         }
 
         moves
@@ -336,44 +276,27 @@ impl Board {
     pub fn is_legal(&self, m: Move) -> bool {
         let src = m.get_source();
         let dest = m.get_dest();
-        let mov_piece = self.piece_at(src);
-        let king_pos = self.king_square(self.side as usize);
+        let king = self.king_square(self.side as usize);
 
         if m.get_type() == MoveKind::EnPassant {
-            let captured_pawn_sq = dest.shift::<8>(!self.side); // !self.side
-            let occ = (self.sides[0] | self.sides[1])
-                ^ src.to_board()
-                ^ dest.to_board()
-                ^ captured_pawn_sq.to_board();
-            let diagonal_pieces = (self.pieces[Piece::WB.index()] | self.pieces[Piece::WQ.index()])
-                & self.sides[!self.side as usize];
-            let orthogonal_pieces = (self.pieces[Piece::WR.index()]
-                | self.pieces[Piece::WQ.index()])
-                & self.sides[!self.side as usize];
-            return (bishop_attacks(occ.0, king_pos.index()) & diagonal_pieces == BitBoard::EMPTY)
-                && (rook_attacks(occ.0, king_pos.index()) & orthogonal_pieces == BitBoard::EMPTY);
+            let captured = dest.shift::<8>(!self.side);
+            let occ = self.occupied() ^ src.to_board() ^ dest.to_board() ^ captured.to_board();
+            let sliders = bishop_attacks(occ.0, king.index()) & self.diagonals()
+                | rook_attacks(occ.0, king.index()) & self.orthogonals();
+            return sliders & self.sides[!self.side as usize] == BitBoard::EMPTY;
         }
 
-        if mov_piece.is_king() {
+        if src == king {
             return !self.threats.contains(dest);
         }
 
-        if self.pinned.contains(src) && !pinned_moves(king_pos, src).contains(dest) {
+        if self.pinned.contains(src) && !pinned_moves(king, src).contains(dest) {
             return false;
         }
 
-        if self.checkers == BitBoard::EMPTY {
-            return true;
-        }
-
         match self.checkers.count_bits() {
-            1 => {
-                // If the move is going to solve the only check
-                let checker = self.checkers.lsb();
-                dest == checker || between(king_pos, checker).contains(dest)
-            }
-            // As the move does not come from the king and there is more than one check, it cannot
-            // be stopped
+            0 => true,
+            1 => (between(king, self.checkers.lsb()) | self.checkers).contains(dest),
             _ => false,
         }
     }
@@ -506,18 +429,14 @@ impl Board {
                 let wbase = Network::get_base_index::<0>(side, piece, white_king_sq) as u16;
                 let bbase = Network::get_base_index::<1>(side, piece, black_king_sq) as u16;
 
-                let mut add_diff = BitBoard(new_bb & !old_bb);
-                while add_diff != BitBoard::EMPTY {
-                    let sq = add_diff.pop_lsb();
+                for sq in BitBoard(new_bb & !old_bb) {
                     let sq_idx = sq.index() as u16;
                     add_feats[0][adds] = wbase + (sq_idx ^ wflip);
                     add_feats[1][adds] = bbase + (sq_idx ^ bflip);
                     adds += 1;
                 }
 
-                let mut sub_diff = BitBoard(old_bb & !new_bb);
-                while sub_diff != BitBoard::EMPTY {
-                    let sq = sub_diff.pop_lsb();
+                for sq in BitBoard(old_bb & !new_bb) {
                     let sq_idx = sq.index() as u16;
                     sub_feats[0][subs] = wbase + (sq_idx ^ wflip);
                     sub_feats[1][subs] = bbase + (sq_idx ^ bflip);
@@ -530,124 +449,80 @@ impl Board {
     }
 
     fn scale(&self, eval: i32) -> i32 {
-        let mat = 700
-            + (self.pieces[Piece::WN.index()].count_bits() as i32
-                * PIECE_VALUES[Piece::WN.index()]
-                + self.pieces[Piece::WB.index()].count_bits() as i32
-                    * PIECE_VALUES[Piece::WB.index()]
-                + self.pieces[Piece::WR.index()].count_bits() as i32
-                    * PIECE_VALUES[Piece::WR.index()]
-                + self.pieces[Piece::WQ.index()].count_bits() as i32
-                    * PIECE_VALUES[Piece::WQ.index()])
-                / 32;
+        let material: i32 = self.pieces[1..]
+            .iter()
+            .zip(&PIECE_VALUES[1..])
+            .map(|(bb, value)| bb.count_bits() as i32 * value)
+            .sum();
 
-        eval * mat / 1024
+        eval * (700 + material / 32) / 1024
     }
 
     /// Static exchange evaluation method, it does not check wether
     /// or not the move is a capture as it is only used in move_score
     /// for capture moves
     pub fn see(&self, m: Move, threshold: i32) -> bool {
-        let src = m.get_source();
-        let dest = m.get_dest();
-        let mt = m.get_type();
-        let mut next_piece = None;
-
-        let mut score = if mt == MoveKind::EnPassant {
-            PIECE_VALUES[Piece::WP.index()] - threshold
-        } else {
-            let cap = self.piece_at(dest);
-            let mut value = if cap == Piece::Empty {
-                0
-            } else {
-                PIECE_VALUES[cap.index()]
-            };
-            if mt.is_promotion() {
-                next_piece = Some(mt.get_promotion(self.side).index());
-                unsafe {
-                    // There is a promotion
-                    value += PIECE_VALUES[next_piece.unwrap_unchecked()]
-                        - PIECE_VALUES[Piece::WP.index()];
-                }
-            }
-            value - threshold
-        };
-
+        let (src, dest, kind) = (m.get_source(), m.get_dest(), m.get_type());
+        let mut victim = PIECE_VALUES[self.piece_at(src).index()];
+        let mut score = -threshold;
+        if kind.is_capture() {
+            score += PIECE_VALUES[self.capture_piece(m).index()];
+        }
+        if kind.is_promotion() {
+            victim = PIECE_VALUES[kind.get_promotion(self.side).index()];
+            score += victim - PIECE_VALUES[Piece::WP.index()];
+        }
         if score < 0 {
             return false;
         }
 
-        score -= PIECE_VALUES[next_piece.unwrap_or(self.piece_at(src).index())];
-
+        score -= victim;
         if score >= 0 {
             return true;
         }
 
-        let mut occ = (self.sides[Colour::White as usize] | self.sides[Colour::Black as usize])
-            ^ src.to_board()
-            ^ dest.to_board();
-        if mt == MoveKind::EnPassant {
-            let ep_dest = self.en_passant.unwrap().shift::<8>(!self.side);
-            occ ^= ep_dest.to_board();
+        let mut occ = self.occupied() ^ src.to_board();
+        if kind == MoveKind::EnPassant {
+            occ ^= dest.shift::<8>(!self.side).to_board();
         }
 
         let idx = dest.index();
-        let mut attackers = ((KNIGHT_ATTACKS[idx] & self.pieces[Piece::WN.index()])
-            | (KING_ATTACKS[idx] & self.pieces[Piece::WK.index()])
-            | (PAWN_ATTACKS[Colour::White as usize][idx]
-                & self.pieces[Piece::WP.index()]
-                & self.sides[Colour::Black as usize])
-            | (PAWN_ATTACKS[Colour::Black as usize][idx]
-                & self.pieces[Piece::WP.index()]
-                & self.sides[Colour::White as usize])
-            | (rook_attacks(occ.0, idx)
-                & (self.pieces[Piece::WR.index()] | self.pieces[Piece::WQ.index()]))
-            | (bishop_attacks(occ.0, idx)
-                & (self.pieces[Piece::WB.index()] | self.pieces[Piece::WQ.index()])))
-            & occ;
-
+        let [pawns, knights, _, _, _, kings] = self.pieces;
+        let mut attackers = occ
+            & (KNIGHT_ATTACKS[idx] & knights
+                | KING_ATTACKS[idx] & kings
+                | PAWN_ATTACKS[0][idx] & pawns & self.sides[1]
+                | PAWN_ATTACKS[1][idx] & pawns & self.sides[0]
+                | rook_attacks(occ.0, idx) & self.orthogonals()
+                | bishop_attacks(occ.0, idx) & self.diagonals());
         let mut stm = !self.side;
-        let diagonal = self.pieces[Piece::WB.index()] | self.pieces[Piece::WQ.index()];
-        let normal = self.pieces[Piece::WR.index()] | self.pieces[Piece::WQ.index()];
 
         loop {
-            let own_attackers = attackers & self.sides[stm as usize];
-            if own_attackers == BitBoard::EMPTY {
+            let own = attackers & self.sides[stm as usize];
+            let Some(piece) = (0..6).find(|&pc| own & self.pieces[pc] != BitBoard::EMPTY) else {
                 break;
+            };
+            occ ^= (own & self.pieces[piece]).lsb().to_board();
+
+            // Reveal the sliders behind the piece that has just captured
+            if matches!(piece, 0 | 2 | 4) {
+                attackers |= bishop_attacks(occ.0, idx) & self.diagonals();
             }
-
-            let side_bb = self.sides[stm as usize];
-
-            let att_sq_piece = Piece::COLOUR_PIECES[stm as usize]
-                .iter()
-                .find_map(|&piece| {
-                    let squares = own_attackers & self.pieces[piece.index()] & side_bb;
-                    if squares != BitBoard::EMPTY {
-                        Some((squares.lsb(), piece))
-                    } else {
-                        None
-                    }
-                });
-            let (att_sq, att) = att_sq_piece.unwrap();
-            occ = occ.pop_bit(att_sq);
-
-            if att.is_pawn() || att.is_bishop() || att.is_queen() {
-                attackers |= bishop_attacks(occ.0, dest.index()) & diagonal;
-            }
-
-            if att.is_rook() || att.is_queen() {
-                attackers |= rook_attacks(occ.0, dest.index()) & normal;
+            if matches!(piece, 3 | 4) {
+                attackers |= rook_attacks(occ.0, idx) & self.orthogonals();
             }
 
             attackers &= occ;
             stm = !stm;
 
-            score = -score - 1 - PIECE_VALUES[att.index()];
+            score = -score - 1 - PIECE_VALUES[piece];
             if score >= 0 {
-                if att.is_king() && attackers & self.sides[stm as usize] != BitBoard::EMPTY {
-                    return self.side == stm;
+                // The king cannot capture a defended piece
+                if piece == Piece::WK.index()
+                    && attackers & self.sides[stm as usize] != BitBoard::EMPTY
+                {
+                    stm = !stm;
                 }
-
                 break;
             }
         }

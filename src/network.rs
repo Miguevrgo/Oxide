@@ -15,6 +15,11 @@ const QAB: i32 = QA * QB;
 // Scaling factor
 const SCALE: i32 = 400;
 const NUM_BUCKETS: usize = 8;
+const LANES: usize = if cfg!(target_feature = "avx512bw") {
+    32
+} else {
+    16
+};
 
 #[rustfmt::skip]
 static BUCKETS: [usize; 64] = [
@@ -77,81 +82,31 @@ pub struct Accumulator {
 }
 
 impl Accumulator {
-    #[cfg(not(target_feature = "avx512f"))]
-    #[inline]
+    /// Accumulates in blocks that fit in 8 vector registers, so each block is loaded and stored once
     pub fn update_multi(&mut self, adds: &[u16], subs: &[u16]) {
-        const REGS: usize = 8;
-        const PER: usize = 128;
-        const ITERATIONS: usize = HL_SIZE / PER;
+        const BLOCK: usize = 8 * LANES;
 
-        unsafe {
-            for i in 0..ITERATIONS {
-                let offset = i * PER;
-                let mut regs = [_mm256_setzero_si256(); REGS];
-
-                for (j, reg) in regs.iter_mut().enumerate() {
-                    *reg = _mm256_load_si256(self.vals.as_ptr().add(offset + j * 16).cast());
-                }
-
-                for &add in adds {
-                    let weights = NNUE.feature_weights[add as usize].vals.as_ptr().add(offset);
-                    for (j, reg) in regs.iter_mut().enumerate() {
-                        let w = _mm256_load_si256(weights.add(j * 16).cast());
-                        *reg = _mm256_add_epi16(*reg, w);
-                    }
-                }
-
-                for &sub in subs {
-                    let weights = NNUE.feature_weights[sub as usize].vals.as_ptr().add(offset);
-                    for (j, reg) in regs.iter_mut().enumerate() {
-                        let w = _mm256_load_si256(weights.add(j * 16).cast());
-                        *reg = _mm256_sub_epi16(*reg, w);
-                    }
-                }
-
-                for (j, reg) in regs.iter().enumerate() {
-                    _mm256_store_si256(self.vals.as_mut_ptr().add(offset + j * 16).cast(), *reg);
+        for (i, vals) in self.vals.as_chunks_mut::<BLOCK>().0.iter_mut().enumerate() {
+            let weights = |feat: u16| {
+                &NNUE.feature_weights[feat as usize]
+                    .vals
+                    .as_chunks::<BLOCK>()
+                    .0[i]
+            };
+            let mut acc = *vals;
+            for &add in adds {
+                let w = weights(add);
+                for j in 0..BLOCK {
+                    acc[j] = acc[j].wrapping_add(w[j]);
                 }
             }
-        }
-    }
-
-    #[cfg(target_feature = "avx512f")]
-    #[inline]
-    pub fn update_multi(&mut self, adds: &[u16], subs: &[u16]) {
-        const REGS: usize = 8;
-        const PER: usize = 256;
-        const ITERATIONS: usize = HL_SIZE / PER;
-
-        unsafe {
-            for i in 0..ITERATIONS {
-                let offset = i * PER;
-                let mut regs = [_mm512_setzero_si512(); REGS];
-
-                for (j, reg) in regs.iter_mut().enumerate() {
-                    *reg = _mm512_load_si512(self.vals.as_ptr().add(offset + j * 32).cast());
-                }
-
-                for &add in adds {
-                    let weights = NNUE.feature_weights[add as usize].vals.as_ptr().add(offset);
-                    for (j, reg) in regs.iter_mut().enumerate() {
-                        let w = _mm512_load_si512(weights.add(j * 32).cast());
-                        *reg = _mm512_add_epi16(*reg, w);
-                    }
-                }
-
-                for &sub in subs {
-                    let weights = NNUE.feature_weights[sub as usize].vals.as_ptr().add(offset);
-                    for (j, reg) in regs.iter_mut().enumerate() {
-                        let w = _mm512_load_si512(weights.add(j * 32).cast());
-                        *reg = _mm512_sub_epi16(*reg, w);
-                    }
-                }
-
-                for (j, reg) in regs.iter().enumerate() {
-                    _mm512_store_si512(self.vals.as_mut_ptr().add(offset + j * 32).cast(), *reg);
+            for &sub in subs {
+                let w = weights(sub);
+                for j in 0..BLOCK {
+                    acc[j] = acc[j].wrapping_sub(w[j]);
                 }
             }
+            *vals = acc;
         }
     }
 }
@@ -232,48 +187,21 @@ unsafe fn flatten(acc: &Accumulator, weights: &Accumulator) -> i32 {
     const UNROLL: usize = 4;
     const NUM_ITERS: usize = HL_SIZE / (CHUNK * UNROLL);
 
-    let mut sum0 = _mm512_setzero_si512();
-    let mut sum1 = _mm512_setzero_si512();
-    let mut sum2 = _mm512_setzero_si512();
-    let mut sum3 = _mm512_setzero_si512();
-
+    let mut sums = [_mm512_setzero_si512(); UNROLL];
     let min = _mm512_setzero_si512();
     let max = _mm512_set1_epi16(QA as i16);
 
-    let acc_ptr = acc.vals.as_ptr();
-    let w_ptr = weights.vals.as_ptr();
-
     for i in 0..NUM_ITERS {
-        let offset = i * CHUNK * UNROLL;
-
-        let mut v0 = _mm512_load_si512(acc_ptr.add(offset).cast());
-        v0 = _mm512_min_epi16(_mm512_max_epi16(v0, min), max);
-        let w0 = _mm512_load_si512(w_ptr.add(offset).cast());
-        let prod0 = _mm512_mullo_epi16(v0, w0);
-        sum0 = _mm512_dpwssd_epi32(sum0, v0, prod0);
-
-        let mut v1 = _mm512_load_si512(acc_ptr.add(offset + 32).cast());
-        v1 = _mm512_min_epi16(_mm512_max_epi16(v1, min), max);
-        let w1 = _mm512_load_si512(w_ptr.add(offset + 32).cast());
-        let prod1 = _mm512_mullo_epi16(v1, w1);
-        sum1 = _mm512_dpwssd_epi32(sum1, v1, prod1);
-
-        let mut v2 = _mm512_load_si512(acc_ptr.add(offset + 64).cast());
-        v2 = _mm512_min_epi16(_mm512_max_epi16(v2, min), max);
-        let w2 = _mm512_load_si512(w_ptr.add(offset + 64).cast());
-        let prod2 = _mm512_mullo_epi16(v2, w2);
-        sum2 = _mm512_dpwssd_epi32(sum2, v2, prod2);
-
-        let mut v3 = _mm512_load_si512(acc_ptr.add(offset + 96).cast());
-        v3 = _mm512_min_epi16(_mm512_max_epi16(v3, min), max);
-        let w3 = _mm512_load_si512(w_ptr.add(offset + 96).cast());
-        let prod3 = _mm512_mullo_epi16(v3, w3);
-        sum3 = _mm512_dpwssd_epi32(sum3, v3, prod3);
+        for (j, sum) in sums.iter_mut().enumerate() {
+            let offset = (i * UNROLL + j) * CHUNK;
+            let v = _mm512_load_si512(acc.vals.as_ptr().add(offset).cast());
+            let v = _mm512_min_epi16(_mm512_max_epi16(v, min), max);
+            let w = _mm512_load_si512(weights.vals.as_ptr().add(offset).cast());
+            *sum = _mm512_dpwssd_epi32(*sum, v, _mm512_mullo_epi16(v, w));
+        }
     }
 
-    let sum_a = _mm512_add_epi32(sum0, sum1);
-    let sum_b = _mm512_add_epi32(sum2, sum3);
-    let final_sum = _mm512_add_epi32(sum_a, sum_b);
-
-    _mm512_reduce_add_epi32(final_sum)
+    sums.into_iter()
+        .map(|sum| _mm512_reduce_add_epi32(sum))
+        .sum()
 }

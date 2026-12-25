@@ -61,6 +61,14 @@ impl std::ops::BitXorAssign<u64> for BitBoard {
     }
 }
 
+/// Iterates over the occupied squares, from LSB to MSB
+impl Iterator for BitBoard {
+    type Item = Square;
+    fn next(&mut self) -> Option<Square> {
+        (self.0 != 0).then(|| self.pop_lsb())
+    }
+}
+
 impl BitBoard {
     /// An empty bitboard with no pieces (all bits set to 0).
     pub const EMPTY: Self = Self(0);
@@ -68,32 +76,10 @@ impl BitBoard {
     /// Starting ranks for pawns: White (rank 2) and Black (rank 7).
     pub const START_RANKS: [Self; 2] = [Self(0x000000000000FF00), Self(0x00FF000000000000)];
 
-    /// Intermediate squares for white king-side castle
-    pub const WHITE_KING_CASTLE: Self = Self(0x0000000000000060);
-    /// Intermediate squares for black king-side castle
-    pub const BLACK_KING_CASTLE: Self = Self(0x6000000000000000);
-    /// Intermediate squares for white queen-side castle
-    pub const WHITE_QUEEN_CASTLE: Self = Self(0x000000000000000e);
-    /// Intermediate squares for black queen-side castle
-    pub const BLACK_QUEEN_CASTLE: Self = Self(0x0e00000000000000);
-
     // White squares
     pub const WHITE_SQUARES: Self = Self(0x55AA55AA55AA55AA);
     // Black squares
     pub const BLACK_SQUARES: Self = Self(0xAA55AA55AA55AA55);
-
-    /// Clears the bit at the given square, indicating the piece is removed.
-    ///
-    /// # Arguments
-    ///
-    /// * `square` - The square where the bit will be cleared.
-    ///
-    /// # Returns
-    ///
-    /// A new `BitBoard` with the specified bit cleared.
-    pub fn pop_bit(self, square: Square) -> Self {
-        Self(self.0 & !(1u64 << square.index()))
-    }
 
     /// Counts the number of occupied squares in the bitboard.
     ///

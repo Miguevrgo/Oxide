@@ -1,5 +1,4 @@
 use super::{
-    bitboard::BitBoard,
     board::Board,
     castle::CastlingRights,
     constants::{CASTLE_KEYS, EP_KEYS, PIECE_KEYS, SIDE_KEY},
@@ -16,9 +15,7 @@ impl ZHash {
     pub fn new(board: &Board) -> Self {
         let mut hash = Self::NULL;
 
-        let mut occ = board.sides[Colour::White as usize] | board.sides[Colour::Black as usize];
-        while occ != BitBoard::EMPTY {
-            let sq = occ.pop_lsb();
+        for sq in board.occupied() {
             hash.hash_piece(board.piece_at(sq), sq);
         }
 
